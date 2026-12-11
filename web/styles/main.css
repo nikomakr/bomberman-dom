@@ -544,8 +544,24 @@ body:has(.board) .chat-messages:empty {
   left: 0;
 }
 
+/* Players have a layer of their own (will-change), and a tiny opacity
+   animation on that layer. The compositor runs it without the main thread,
+   repaints nothing and adds no layer, but it means the browser draws every
+   frame: a screen where nobody moves (a player who is out, everyone
+   standing still) stays at a steady 60 FPS instead of stopping and
+   starting again with each movement. */
 .entity[class*="tile-player-"] {
   will-change: transform;
+  animation: keep-drawing 1s linear infinite alternate;
+}
+
+@keyframes keep-drawing {
+  from {
+    opacity: 1;
+  }
+  to {
+    opacity: 0.99;
+  }
 }
 .entity[class*="tile-power-"] {
   animation: power-up-pulse 1.2s ease-in-out infinite;
