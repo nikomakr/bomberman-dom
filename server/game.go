@@ -5,7 +5,6 @@ import (
 	"log"
 	"math"
 	"math/rand/v2"
-	"strings"
 	"time"
 )
 
@@ -430,53 +429,6 @@ func (m *Match) move(p *MatchPlayer, dist float64) {
 		return
 	}
 	p.blocked++
-	if p.blocked == tickRate {
-		log.Printf("%q held %s for 1 s but could not move from (%.3f, %.3f)\n%s",
-			p.Nickname, p.held.keys(), p.Position.X, p.Position.Y, m.around(p.Position))
-	}
-}
-
-// keys lists the held directions, for the log.
-func (in inputData) keys() string {
-	var keys []string
-	for _, k := range []struct {
-		held bool
-		name string
-	}{{in.Up, "up"}, {in.Down, "down"}, {in.Left, "left"}, {in.Right, "right"}} {
-		if k.held {
-			keys = append(keys, k.name)
-		}
-	}
-	return strings.Join(keys, "+")
-}
-
-// around draws the 3 by 3 cells around a player for the log: # wall,
-// B block, o bomb, . empty, with P on the player's centre cell.
-func (m *Match) around(pos Position) string {
-	centre := centreCell(pos)
-	var b strings.Builder
-	for row := centre.row - 1; row <= centre.row+1; row++ {
-		b.WriteString("    ")
-		for col := centre.col - 1; col <= centre.col+1; col++ {
-			_, bomb := m.bombs[gridCell{col: col, row: row}]
-			switch {
-			case col == centre.col && row == centre.row:
-				b.WriteByte('P')
-			case m.gameMap.Tile(col, row) == TileWall:
-				b.WriteByte('#')
-			case m.gameMap.Tile(col, row) == TileBlock:
-				b.WriteByte('B')
-			case bomb:
-				b.WriteByte('o')
-			default:
-				b.WriteByte('.')
-			}
-		}
-		if row < centre.row+1 {
-			b.WriteByte('\n')
-		}
-	}
-	return b.String()
 }
 
 // moveAxis moves along one axis in small steps and stops flush against anything solid. If the player cannot move at all, they slide towards the open corridor beside them, so turning a corner feels smooth.

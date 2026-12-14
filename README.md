@@ -405,6 +405,25 @@ docker run --rm -p 65500:65500 bomberman-dom
 
 Then open <http://localhost:65500>.
 
+**To see each window's frame rate in the terminal**
+
+Add `?fps` before the `#` in the address, in every window you want to measure:
+
+```
+http://localhost:65500/?fps#/
+```
+
+From another laptop, use the IP address of the computer running the server instead: `http://<server-ip>:65500/?fps#/`. Then play a match: every 2 seconds, the terminal running the server (`go run ./server` or `docker run`) prints one line per window, named by that player's nickname. With four players:
+
+```
+fps "Niko"         (Chrome)  avg  60.0  slowest  17.7 ms  dropped 0  window front
+fps "Amal"         (Chrome)  avg  60.0  slowest  17.8 ms  dropped 0  window front
+fps "Claudia"      (Firefox) avg  60.0  slowest  17.6 ms  dropped 0  window front
+fps "Sabri"        (Firefox) avg  60.0  slowest  17.7 ms  dropped 0  window front
+```
+
+Windows opened without `?fps` send nothing. What each value means is under **FPS reports in the terminal** in [Game engine and performance](#game-engine-and-performance).
+
 ## How to play
 
 **Joining**
@@ -451,6 +470,7 @@ Then open <http://localhost:65500>.
 - **Prediction** (`game/prediction.js`): your player moves on your screen straight away with the same speed and collision rules as the server. When the server's position arrives, the player is put back there and the key presses of the measured network delay are replayed, so small differences are smoothed and large ones snap.
 - **Less network work**: the server sends `state` only when something changed, and only the players that changed.
 - **Pause**: the loop keeps running while paused, so no frames drop; it just moves nothing.
+- **Always drawing**: a tiny opacity animation on the players makes the browser draw every frame, so the FPS meter stays at 60 even when nobody moves.
 
 **How to measure 60 FPS**
 
@@ -460,16 +480,61 @@ Then open <http://localhost:65500>.
 4. Open the Command Menu (Cmd + Shift + P), run **Show Rendering**, and tick **Paint flashing**: only moving parts and changed tiles flash, never the whole board.
 5. Run **Show Layers**: one layer for the page and one per player.
 
-Our measurement: 60.0 FPS average, slowest frame 17.7 ms, 0 dropped frames, 0 long tasks.
+Our measurement: 60.0 FPS average, slowest frame 17.7 ms, 0 dropped frames, 0 long tasks (Chrome 158 on a MacBook Air M1; see [Testing](#testing) for the test machine).
+
+**FPS reports in the terminal (beyond the brief)**
+
+To check the frame rate on several laptops at once, open the game with `?fps` in the address, for example `http://<server-ip>:65500/?fps#/`. During a match, that window sends a report to the server every 2 seconds, and the server prints it:
+
+```
+fps "Niko"         (Chrome)  avg  60.0  slowest  17.7 ms  dropped 0  window front
+```
+
+- **avg**: frames per second over the last 2 seconds.
+- **slowest**: the longest frame, in milliseconds.
+- **dropped**: frames slower than 20 ms, which missed a 60 FPS refresh.
+- **window**: `front` (the window had the focus), `behind`, or `switched` (the focus moved during those 2 seconds).
+
+It also prints a `snap` line whenever a player jumps back to the server's position, to help find prediction bugs. Without `?fps` nothing is measured or sent.
+
+| File | What it does |
+|---|---|
+| `web/src/game/fpsReport.js` | Measures the frame rate and sends the `fps` and `snap` reports, only with `?fps` |
+| `web/src/game/loop.js` | Records each frame's time and connects the snap reports |
+| `web/src/game/prediction.js` | Notices when your player snaps back to the server's position (`setSnapListener()`) |
+| `server/fps.go` | Reads an `fps` report and formats the terminal line |
+| `server/client.go` | Prints the `fps` and `snap` lines when they arrive |
+| `server/messages.go` | Defines the `fps` and `snap` message types |
 
 ## Map, tiles and design
 
 - **Map generation** (`server/mapgen.go`): the map is 15 by 13 tiles. The border and every tile where both the column and the row are even are walls, always in the same place. Every other tile becomes a block with a 70% chance, from a random seed per match, except the three tiles in each corner where players start.
-- **Collision grid** (`server/collision.go`): walls, blocks and bombs block movement. A player can walk off the bomb they just dropped, and slides round a corner when they are up to 0.4 tiles off a corridor. The browser uses the same rules for prediction.
+- **Collision grid** (`server/collision.go`): walls, blocks and bombs block movement. A player can walk off the bomb they just dropped, and slides round a corner when they are up to 0.65 tiles off a corridor. The browser uses the same rules for prediction.
 - **Tileset** (`web/assets/tileset.png`): one image with 14 tiles of 48 by 48 pixels in a row: floor, wall, block, bomb, flame, the Bombs, Flames and Speed power-ups, the four players, then the 1 Up and Detonator power-ups. Each tile is a CSS class (`.tile-wall`, `.tile-player-1` and so on) that shows its part of the image with `background-position`.
 - **Styles** (`web/styles/main.css`): colours, spacing and sizes are CSS variables. The tile size `--tile` shrinks with the window, so the board always fits. Each player keeps their colour (red, blue, green, yellow) in the lobby, the chat, the scoreboard and on the board.
 
 ## Testing
+
+**Test machine**: every frame rate, paint and layer check in this README and in `AUDIT.md` was done on one Mac:
+
+| | Version |
+|---|---|
+| Laptop | MacBook Air (M1, 8 GB) |
+| macOS | 26.7.3 |
+| Chrome | 158.0.8127.108 |
+| Firefox | 162.0 |
+
+The DevTools checks (Performance, Paint flashing, Layers) were done in Chrome. Firefox was checked with the `?fps` terminal reports.
+
+Results on other machines may differ. The frame rate depends on much more than the game code, for example:
+
+- **Hardware**: the processor, the graphics chip, the memory, and how fast the screen refreshes (a 120 Hz screen gives up to 120 FPS, a 50 Hz one up to 50).
+- **Operating system**: macOS, Windows and Linux draw browser windows differently, and their updates change it too.
+- **Firmware and power settings**: BIOS or UEFI settings, battery saving modes and a hot laptop can slow the processor down.
+- **Browser**: its version, extensions, hardware acceleration being on or off, and the graphics cache (the first explosions can be slower on a fresh install while the browser prepares its drawing code).
+- **Everything else running**: other apps, other browser tabs, screen recording, or a busy system process.
+
+So a lower number on another computer does not always mean a problem in the game. Compare it with the same browser and machine before and after a change.
 
 ```bash
 gofmt -l .
@@ -489,6 +554,13 @@ time go test ./server -run TestStress -race -count=20 -timeout 5m
 ```
 
 It passes when the output ends with `ok`, shows no `DATA RACE`, and takes under 5 minutes in total.
+
+**Frame rate test** (four players on one Mac, in two browsers):
+
+1. Start the server with `go run ./server`.
+2. Open four windows at `http://localhost:65500/?fps#/`: two in Chrome and two in Firefox.
+3. Join with one nickname per window (Niko and Amal in Chrome, Claudia and Sabri in Firefox), wait for the countdown, and play a full match: move, drop bombs, break blocks, collect power-ups, lose lives, until the scores page shows.
+4. Watch the server's terminal: every 2 seconds it prints one `fps` line per window, with the browser, the average FPS, the slowest frame and the dropped frames (see **How to run**).
 
 ## Team
 
