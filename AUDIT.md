@@ -124,14 +124,13 @@ Yes.
 
 1. **Server:** `explode()` (`server/bomb.go:129`) turns the block into floor (`grid.DestroyBlock()`), adds the cell to `m.destroyed`, gives the bomb's owner 10 points, then may drop a power-up there (`dropPowerUps()`).
 2. **One message:** every block broken in that tick, including a whole chain of bombs, goes out together in one `state` message (`destroyed: [...]`).
-3. **One store update:** `applyEntityChanges()` (`web/src/game/effects.js:12`) calls `destroyBlocks()` (`web/src/store.js:152`) once for all those cells.
-4. **One render:** the framework queues the re-render on `requestAnimationFrame` (`scheduleRender()`, `web/framework/scheduler.js:44`), so the board is redrawn at most once per frame.
-5. **Smallest DOM change:** tiles are keyed by index, so the diff only changes the `class` of the cells that changed (`tile-block` → `tile-floor`). No element is created or removed.
+3. **Map kept up to date:** `applyEntityChanges()` (`web/src/game/effects.js:13`) calls `destroyBlocks()` (`web/src/store.js:155`) once for all those cells. It marks them empty in the stored map and returns the index of each tile that changed. The store's listeners are not told, so an explosion never makes the board rebuild and compare all 195 tiles.
+4. **Smallest DOM change:** `drawFloor()` (`web/src/game/tiles.js:20`) changes only the `class` of those tiles (`tile-block` → `tile-floor`). No element is created or removed. Because the stored map is up to date, a board drawn again later (after a resize, for example) still shows the right tiles.
 
 Why this keeps paint and layers low:
 
 - **No layout:** a tile never changes size, only which part of the tileset it shows (`background-position`). The browser repaints a few tile-sized squares and does no layout.
-- **No new layers:** the tiles are one flat grid with no `will-change`, so a broken block never adds a layer. Moving things (players, bombs, flames, power-ups) live in the separate `.entities` layer and move with `transform: translate3d`. They are pooled: elements are reused and hidden with `visibility`, never created mid-game (`web/src/game/entities.js`).
+- **No new layers:** the tiles are one flat grid with no `will-change`, so a broken block never adds a layer. Moving things (players, bombs, flames, power-ups) sit in the separate `.entities` element above the tiles and move with a 2D `transform: translate(...)`. They are pooled: elements are reused and hidden with `visibility`, never created mid-game (`web/src/game/entities.js`).
 
 This can still cost a frame when many crates break at once; see the Performance section.
 
@@ -175,6 +174,10 @@ Yes.
 - **Batched re-renders:** rare changes (lives, score, blocks) re-render at most once per frame (`scheduleRender()`, `web/framework/scheduler.js:44`).
 - **Pools:** bombs, flames, power-ups and players are reused from element pools (`web/src/game/entities.js`), so no elements are created mid-game and garbage collection causes no stutter.
 - **Pause:** the loop keeps running while paused, so no frames drop then either.
+- **Always drawing:** when nothing on screen changes, Chrome draws no new frame, and an FPS meter falls to about 1 while every player stands still. A tiny opacity animation on the players (`keep-drawing`, `web/styles/main.css:563`) makes Chrome draw every frame. It runs on the GPU and repaints nothing. Measured over 12 seconds of standing still: 13 frames drawn without it, 732 with it.
+- **No freeze at the end of a match:** the scores page used to freeze for up to 400 ms on a fresh browser, for two reasons, both fixed:
+  - The first dashed border drawn made Chrome build a GPU shader. The row of a player who was out now has a solid border.
+  - Showing the `☠` made Chrome load a fallback font. The symbol fonts (`☠♥★`) now load when the page opens (`.preload-symbols`, `web/index.html:12`).
 
 **Measured** on an Apple M1 in Chrome, one game window plus three other players:
 
@@ -186,6 +189,8 @@ Yes.
 | A player leaves mid-match | 60 FPS | 17.7 ms | 0 |
 | Losing the last life ("You are out") | 60 FPS | 17.7 ms | 0 |
 | Moving, then standing still | 60 FPS | 17.7 ms | 0 |
+| The scores page appears | 60 FPS | 19.0 ms | 0 |
+| Four game windows on one laptop, all playing | 60 FPS in each | 18.7 ms | 0 |
 
 Chrome reported no Long Animation Frames. The work each update causes is small next to the 16.7 ms frame budget: a crate breaking and the board re-rendering takes 0.3 ms, a scoreboard update 0.1 ms.
 
@@ -193,12 +198,13 @@ Chrome reported no Long Animation Frames. The work each update causes is small n
 
 - Give each player their own computer, or keep only the window being measured visible. Several game windows on one machine compete for the same CPU and GPU, and that shows up as frame drops in all of them.
 - In DevTools → Performance, untick **Screenshots** (taking them costs frames), record while playing, and read the **Frames** track.
-- Grey "idle" frames are not drops. When nothing on screen changes, Chrome draws no new frame, which is also why an FPS meter dips while every player stands still.
+- Play one match before measuring. The first time a browser draws the game after it is installed or updated, the GPU compiles its shaders, and the first explosion can freeze for a moment. After that the shaders are cached and it does not happen again.
+- To compare several laptops at once, open the game with `?fps` in the address (for example `http://<server-ip>:65500/?fps#/`). Every 2 seconds each window sends its average FPS, slowest frame and dropped frames to the server, which prints them in the terminal (`web/src/game/fpsReport.js`, `server/fps.go`). Without `?fps` nothing is measured or sent.
 
 ## Open the Dev Tool in the Performance tab. Does the game run at or around 60fps?
 
 Yes.
-See the previous answer: 60 FPS in every situation measured, with the slowest frame at 17.8 ms.
+See the previous answer: 60 FPS in every situation measured, with the slowest frame at 19.0 ms.
 
 ## Open the Dev Tool in the performance tab and select the option rendering with the paint ON. Is paint used as little as possible?
 
@@ -211,7 +217,8 @@ Yes.
 - **Should flash:** the tile of a crate that breaks (a block becomes floor), the scoreboard when the timer or a score changes, and the chat when a message arrives.
 - **Should not flash:**
   - the whole board every frame, or the area around a player as they walk: players move by `transform` on their own layer, so the GPU moves them without repainting
-  - bombs and power-ups as they pulse: they animate `opacity` only, which the GPU also handles without repainting.
+  - bombs and power-ups as they pulse: they animate `opacity` only, which the GPU also handles without repainting
+  - the players while everyone stands still: their tiny `keep-drawing` opacity animation also runs on the GPU.
 
 ## Open the Dev Tool in the performance tab and select the option rendering with the layer ON. Are layers used as little as possible?
 
@@ -222,7 +229,7 @@ Yes.
 **What to expect:**
 
 - the page itself
-- one layer per player sprite (`will-change: transform`, `web/styles/main.css`)
+- one layer per player sprite (`will-change: transform`, `web/styles/main.css`). The `keep-drawing` animation runs on that same layer, so it adds none.
 - bombs and power-ups, each only while its opacity pulse runs.
 
 The 195 tiles share one layer, and flames, which never move, get no layer of their own. Entities are placed with a 2D `translate(...)` (`updateEntities()`, `web/src/game/entities.js`), not `translate3d`, so being positioned never promotes an element by itself.
@@ -235,7 +242,7 @@ Yes.
 - **Promoted:** the players, which move every frame (`will-change: transform` on `.entity[class*="tile-player-"]`, `web/styles/main.css`), and bombs and power-ups while their pulse animation runs (Chrome promotes elements with a running `opacity` animation).
 - **Not promoted:** tiles, flames, the scoreboard, the chat and hidden pooled elements.
 
-Check it in the **Layers** panel: the compositing reasons should be "will-change: transform" for players and "active opacity animation" for bombs and power-ups.
+Check it in the **Layers** panel: the compositing reasons should be "will-change: transform" for players (Chrome may also list their `keep-drawing` opacity animation) and "active opacity animation" for bombs and power-ups.
 
 # Bonus
 
